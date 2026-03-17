@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Penalty Kick Game — MGT 6425</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.23.2/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; }
+    input[type=range] { cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { cursor: grab; }
+    .hdr {
+      background: #0f1729; color: #fff;
+      padding: 0.7rem 1.5rem;
+      display: flex; justify-content: space-between; align-items: center;
+      position: sticky; top: 0; z-index: 50;
+    }
+    .hdr-title { font-size: 0.9rem; font-weight: 700; }
+    .hdr-right { display: flex; align-items: center; gap: 0.75rem; }
+    .hdr-meta  { font-size: 0.7rem; color: rgba(255,255,255,0.4); }
+    .hdr-meta a { color: inherit; text-decoration: none; }
+    .hdr-meta a:hover { color: rgba(255,255,255,0.85); text-decoration: underline; }
+    .fs-btn {
+      background: rgba(255,255,255,0.1); border: none;
+      color: rgba(255,255,255,0.55); font-size: 0.7rem;
+      padding: 0.28rem 0.6rem; border-radius: 5px;
+      cursor: pointer; font-family: inherit; letter-spacing: 0.02em;
+      transition: all 0.14s;
+    }
+    .fs-btn:hover { background: rgba(255,255,255,0.2); color: #fff; }
+  </style>
+</head>
+<body class="bg-gray-50">
+
+  <!-- Header / watermark -->
+  <div class="hdr">
+    <div class="hdr-title">
+      Penalty Kick Game
+      <span style="font-weight:400;opacity:.4;">— Mixed Strategies</span>
+    </div>
+    <div class="hdr-right">
+      <span class="hdr-meta">
+        <a href="https://www.xickang.com/" target="_blank" rel="noopener">Xi Kang, Vanderbilt University</a>
+      </span>
+      <button class="fs-btn" onclick="document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()">
+        ⛶ Fullscreen
+      </button>
+    </div>
+  </div>
+
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // ── Game definitions ──────────────────────────────────────────────────────
+    // Payoff = (Kicker score, Goalie save) — zero-sum: save = 1 − score
+
+    const VERSIONS = {
+      v1: {
+        label: 'Version 1',
+        subtitle: 'Kicker equally strong on both sides',
+        tag: 'Symmetric',
+        pay: {
+          KL_GL: { k: 0,    g: 1    },   // Kicker Left  / Goalie Left
+          KL_GR: { k: 1,    g: 0    },   // Kicker Left  / Goalie Right
+          KR_GL: { k: 1,    g: 0    },   // Kicker Right / Goalie Left
+          KR_GR: { k: 0,    g: 1    },   // Kicker Right / Goalie Right
+        },
+      },
+      v2: {
+        label: 'Version 2',
+        subtitle: 'Kicker weaker on right (scores 75% if goalie wrong)',
+        tag: 'Asymmetric',
+        pay: {
+          KL_GL: { k: 0,    g: 1    },
+          KL_GR: { k: 1,    g: 0    },
+          KR_GL: { k: 0.75, g: 0.25 },
+          KR_GR: { k: 0,    g: 1    },
+        },
+      },
+    };
+
+    // ── Math ──────────────────────────────────────────────────────────────────
+
+    // Kicker's expected score given q = P(kick Left), p = P(goalie dives Left)
+    function score(q, p, pay) {
+      return q  * (p * pay.KL_GL.k + (1 - p) * pay.KL_GR.k)
+           + (1 - q) * (p * pay.KR_GL.k + (1 - p) * pay.KR_GR.k);
+    }
+
+    // q* makes goalie indifferent: EV_goalie(Left) = EV_goalie(Right)
+    // q*KL_GL.g + (1-q)*KR_GL.g = q*KL_GR.g + (1-q)*KR_GR.g
+    // q*(KL_GL.g - KR_GL.g - KL_GR.g + KR_GR.g) = KR_GR.g - KR_GL.g
+    function getQStar(pay) {
+      const num = pay.KR_GR.g - pay.KR_GL.g;
+      const den = pay.KL_GL.g - pay.KR_GL.g - pay.KL_GR.g + pay.KR_GR.g;
+      if (Math.abs(den) < 1e-9) return 0.5;
+      return Math.max(0.01, Math.min(0.99, num / den));
+    }
+
+    // p* makes kicker indifferent: EV_kicker(Left) = EV_kicker(Right)
+    // p*KL_GL.k + (1-p)*KL_GR.k = p*KR_GL.k + (1-p)*KR_GR.k
+    // p*(KL_GL.k - KL_GR.k - KR_GL.k + KR_GR.k) = KR_GR.k - KL_GR.k
+    function getPStar(pay) {
+      const num = pay.KR_GR.k - pay.KL_GR.k;
+      const den = pay.KL_GL.k - pay.KL_GR.k - pay.KR_GL.k + pay.KR_GR.k;
+      if (Math.abs(den) < 1e-9) return 0.5;
+      return Math.max(0.01, Math.min(0.99, num / den));
+    }
+
+    // ── App ───────────────────────────────────────────────────────────────────
+
+    function App() {
+      const [version, setVersion]       = useState('v1');
+      const [kickerLeft, setKickerLeft] = useState(0.5);   // q
+      const [goalieLeft, setGoalieLeft] = useState(0.5);   // p
+
+      const canvasRef  = useRef(null);
+      const chartRef   = useRef(null);
+      const canvas2Ref = useRef(null);
+      const chart2Ref  = useRef(null);
+
+      const vdata  = VERSIONS[version];
+      const pay    = vdata.pay;
+      const qStar  = getQStar(pay);
+      const pStar  = getPStar(pay);
+      const EPS    = 0.025;
+
+      const curScore = score(kickerLeft, goalieLeft, pay);
+      const eqScore  = score(qStar, pStar, pay);
+
+      // Goalie's best response to kicker's current P(Left)
+      const goalieResponse = kickerLeft > qStar + EPS ? 1
+                           : kickerLeft < qStar - EPS ? 0
+                           : pStar;
+
+      // ── Best responses ────────────────────────────────────────────────────
+
+      // ∂(kicker score)/∂q — if positive, kicker prefers more Left
+      const dScore_dq = goalieLeft  * (pay.KL_GL.k - pay.KR_GL.k)
+                      + (1 - goalieLeft) * (pay.KL_GR.k - pay.KR_GR.k);
+      const kickerPref = Math.abs(dScore_dq) < 0.04
+        ? 'indifferent'
+        : dScore_dq > 0 ? 'more-left' : 'more-right';
+
+      // ∂(kicker score)/∂p — if negative, goalie prefers more Left (reduces kicker score)
+      const dScore_dp = kickerLeft  * (pay.KL_GL.k - pay.KL_GR.k)
+                      + (1 - kickerLeft) * (pay.KR_GL.k - pay.KR_GR.k);
+      const goaliePref = Math.abs(dScore_dp) < 0.04
+        ? 'indifferent'
+        : dScore_dp < 0 ? 'dive-left' : 'dive-right';
+
+      // ── Chart ─────────────────────────────────────────────────────────────
+
+      useEffect(() => {
+        if (!canvasRef.current) return;
+        if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; }
+
+        // A line dataset is fully defined by two endpoints (linear in q)
+        const endpts = (p) => [
+          { x: 0,   y: +(score(0, p, pay) * 100).toFixed(2) },
+          { x: 100, y: +(score(1, p, pay) * 100).toFixed(2) },
+        ];
+
+        chartRef.current = new Chart(canvasRef.current, {
+          type: 'scatter',
+          data: {
+            datasets: [
+              {
+                label: 'If Goalie always dives Left',
+                data: endpts(1),
+                borderColor: '#ef4444', backgroundColor: '#ef4444',
+                showLine: true, borderWidth: 2, pointRadius: 0, tension: 0,
+              },
+              {
+                label: 'If Goalie always dives Right',
+                data: endpts(0),
+                borderColor: '#10b981', backgroundColor: '#10b981',
+                showLine: true, borderWidth: 2, pointRadius: 0, tension: 0,
+              },
+              {
+                label: `Goalie's current mix  (${(goalieLeft * 100).toFixed(0)}% Left)`,
+                data: endpts(goalieLeft),
+                borderColor: '#6366f1', backgroundColor: '#6366f1',
+                showLine: true, borderWidth: 2.5, borderDash: [6, 4],
+                pointRadius: 0, tension: 0,
+              },
+              {
+                label: `Equilibrium  q*=${(qStar*100).toFixed(0)}%  score=${(eqScore*100).toFixed(0)}%`,
+                data: [{ x: +(qStar * 100).toFixed(2), y: +(eqScore * 100).toFixed(2) }],
+                borderColor: '#f59e0b', backgroundColor: '#f59e0b',
+                showLine: false, pointRadius: 9, pointHoverRadius: 11,
+              },
+              {
+                label: "Kicker's current strategy",
+                data: [
+                  { x: +(kickerLeft * 100).toFixed(2), y: 0   },
+                  { x: +(kickerLeft * 100).toFixed(2), y: 100 },
+                ],
+                borderColor: '#a855f7', backgroundColor: '#a855f7',
+                showLine: true, borderWidth: 2, borderDash: [4, 3], pointRadius: 0,
+              },
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 0 },
+            plugins: {
+              legend: {
+                position: 'top',
+                labels: { font: { size: 11 }, padding: 9, boxWidth: 12 }
+              },
+              tooltip: {
+                filter: (i) => i.datasetIndex < 4,
+                callbacks: { label: (c) => ` Score: ${c.parsed.y.toFixed(1)}%` }
+              }
+            },
+            scales: {
+              x: {
+                title: { display: true, text: "Kicker's P(Left)", font: { size: 12 } },
+                min: 0, max: 100,
+                ticks: { callback: (v) => v + '%' }
+              },
+              y: {
+                title: { display: true, text: "Kicker's expected score", font: { size: 12 } },
+                min: 0, max: 100,
+                ticks: { callback: (v) => v + '%' }
+              }
+            }
+          }
+        });
+      }, [version, kickerLeft, goalieLeft]);
+
+      // ── Best Response diagram ─────────────────────────────────────────────
+      // X-axis: Kicker's P(Left) = q
+      // Y-axis: Goalie's P(Left) = p
+      //
+      // Kicker's BR correspondence (blue staircase):
+      //   p < p* → q = 1  (always kick Left)
+      //   p = p* → q ∈ [0,1] (horizontal segment — indifferent)
+      //   p > p* → q = 0  (always kick Right)
+      //   Path: (100,0) → (100, p*) → (0, p*) → (0, 100)
+      //
+      // Goalie's BR correspondence (red staircase):
+      //   q < q* → p = 0  (always dive Right)
+      //   q = q* → p ∈ [0,1] (vertical segment — indifferent)
+      //   q > q* → p = 1  (always dive Left)
+      //   Path: (0,0) → (q*,0) → (q*,100) → (100,100)
+      //
+      // Intersection = Nash Equilibrium (q*, p*)
+
+      useEffect(() => {
+        if (!canvas2Ref.current) return;
+        if (chart2Ref.current) { chart2Ref.current.destroy(); chart2Ref.current = null; }
+
+        const q = +(qStar * 100).toFixed(2);
+        const p = +(pStar * 100).toFixed(2);
+
+        chart2Ref.current = new Chart(canvas2Ref.current, {
+          type: 'scatter',
+          data: {
+            datasets: [
+              {
+                // Kicker's BR: staircase (100,0)→(100,p*)→(0,p*)→(0,100)
+                label: "Kicker's best response",
+                data: [{ x: 100, y: 0 }, { x: 100, y: p }, { x: 0, y: p }, { x: 0, y: 100 }],
+                borderColor: '#3b82f6', backgroundColor: '#3b82f6',
+                showLine: true, borderWidth: 3, pointRadius: 0, tension: 0,
+              },
+              {
+                // Goalie's BR: staircase (0,0)→(q*,0)→(q*,100)→(100,100)
+                label: "Goalie's best response",
+                data: [{ x: 0, y: 0 }, { x: q, y: 0 }, { x: q, y: 100 }, { x: 100, y: 100 }],
+                borderColor: '#ef4444', backgroundColor: '#ef4444',
+                showLine: true, borderWidth: 3, pointRadius: 0, tension: 0,
+              },
+              {
+                // Nash Equilibrium
+                label: `Nash Equilibrium  (${q.toFixed(0)}%, ${p.toFixed(0)}%)`,
+                data: [{ x: q, y: p }],
+                borderColor: '#f59e0b', backgroundColor: '#f59e0b',
+                showLine: false, pointRadius: 10, pointHoverRadius: 13,
+              },
+              {
+                // Current position
+                label: `Current  (${(kickerLeft*100).toFixed(0)}%, ${(goalieLeft*100).toFixed(0)}%)`,
+                data: [{ x: +(kickerLeft * 100).toFixed(1), y: +(goalieLeft * 100).toFixed(1) }],
+                borderColor: '#a855f7', backgroundColor: '#a855f7',
+                showLine: false, pointRadius: 7, pointHoverRadius: 9,
+                pointStyle: 'rectRot',
+              },
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 0 },
+            plugins: {
+              legend: {
+                position: 'top',
+                labels: { font: { size: 11 }, padding: 9, boxWidth: 12 }
+              },
+              tooltip: {
+                callbacks: {
+                  label: (c) => ` Kicker Left: ${c.parsed.x.toFixed(0)}%,  Goalie Left: ${c.parsed.y.toFixed(0)}%`
+                }
+              }
+            },
+            scales: {
+              x: {
+                title: { display: true, text: "Kicker's P(Left)", font: { size: 12 } },
+                min: 0, max: 100,
+                ticks: { callback: (v) => v + '%' }
+              },
+              y: {
+                title: { display: true, text: "Goalie's P(Left)", font: { size: 12 } },
+                min: 0, max: 100,
+                ticks: { callback: (v) => v + '%' }
+              }
+            }
+          }
+        });
+      }, [version, kickerLeft, goalieLeft]);
+
+      // ── Insight ───────────────────────────────────────────────────────────
+
+      const atEqK = Math.abs(kickerLeft - qStar) < EPS;
+      const atEqG = Math.abs(goalieLeft - pStar) < EPS;
+
+      const insight = (() => {
+        if (atEqK && atEqG) return {
+          color: 'amber', icon: '★',
+          text: `Both players are at equilibrium. Kicker goes Left ${(qStar*100).toFixed(0)}%, `
+              + `Goalie dives Left ${(pStar*100).toFixed(0)}%. `
+              + `Neither can improve by changing direction — each is exactly indifferent. `
+              + `Expected score: ${(eqScore*100).toFixed(0)}%.`,
+        };
+        if (atEqG && !atEqK) return {
+          color: 'green', icon: '↔',
+          text: `Goalie is at the equilibrium mix (${(pStar*100).toFixed(0)}% Left). `
+              + `Notice the chart line is flat — kicker's expected score is ${(curScore*100).toFixed(0)}% regardless of direction. `
+              + `This is what "making your opponent indifferent" looks like.`,
+        };
+        if (kickerPref === 'more-left') return {
+          color: 'blue', icon: '←',
+          text: `Goalie is diving Left only ${(goalieLeft*100).toFixed(0)}% (equilibrium: ${(pStar*100).toFixed(0)}%). `
+              + `The left side is more open — kicker should go Left more often. `
+              + `The chart shows an upward-sloping line: more Left = higher score.`,
+        };
+        return {
+          color: 'blue', icon: '→',
+          text: `Goalie is diving Left ${(goalieLeft*100).toFixed(0)}% (equilibrium: ${(pStar*100).toFixed(0)}%). `
+              + `The right side is more open — kicker should go Right more often. `
+              + `The chart shows a downward-sloping line: more Left = lower score.`,
+        };
+      })();
+
+      const insightCls = {
+        amber: 'bg-amber-50 border-amber-400 text-amber-900',
+        green: 'bg-emerald-50 border-emerald-400 text-emerald-900',
+        blue:  'bg-sky-50 border-sky-400 text-sky-900',
+      }[insight.color];
+
+      // ── BR label helpers ──────────────────────────────────────────────────
+
+      const BRBadge = ({ pref, labels }) => {
+        const map = {
+          'indifferent': { text: 'Indifferent ↔', cls: 'bg-amber-100 text-amber-800' },
+          'more-left':   { text: `← ${labels[0]} more`, cls: 'bg-blue-100 text-blue-800' },
+          'more-right':  { text: `${labels[1]} more →`, cls: 'bg-blue-100 text-blue-800' },
+          'dive-left':   { text: `← ${labels[0]} more`, cls: 'bg-blue-100 text-blue-800' },
+          'dive-right':  { text: `${labels[1]} more →`, cls: 'bg-blue-100 text-blue-800' },
+        };
+        const { text, cls } = map[pref] || map['indifferent'];
+        return (
+          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${cls}`}>{text}</span>
+        );
+      };
+
+      // ── Render ────────────────────────────────────────────────────────────
+
+      return (
+        <div className="min-h-screen bg-gray-50 p-4 md:p-6">
+          <div className="max-w-5xl mx-auto">
+
+            {/* Title */}
+            <div className="mb-5">
+              <h1 className="text-2xl font-bold text-gray-900">Penalty Kick Game</h1>
+              <p className="text-gray-500 text-sm mt-1">
+                The <span className="font-semibold text-blue-700">Kicker</span> chooses to go Left or Right.
+                The <span className="font-semibold text-red-700">Goalie</span> dives Left or Right simultaneously.
+                Set each player's mixing probability and discover the Nash Equilibrium.
+              </p>
+            </div>
+
+            {/* Version toggle */}
+            <div className="flex gap-2 mb-4">
+              {['v1', 'v2'].map((v) => {
+                const vd = VERSIONS[v];
+                return (
+                  <button
+                    key={v}
+                    onClick={() => { setVersion(v); setKickerLeft(0.5); setGoalieLeft(0.5); }}
+                    className={`flex-1 py-3 px-4 rounded-xl text-sm font-semibold transition-all border ${
+                      version === v
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-md'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                    }`}
+                  >
+                    <div>{vd.label}</div>
+                    <div className={`text-xs mt-0.5 font-normal ${version === v ? 'text-indigo-200' : 'text-gray-400'}`}>
+                      {vd.subtitle}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+
+              {/* ── Left column ─────────────────────────────────────────── */}
+              <div className="space-y-4">
+
+                {/* Payoff matrix */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">
+                    Payoff Matrix — {vdata.tag}
+                  </div>
+                  {/* Column headers */}
+                  <div className="grid grid-cols-3 text-center text-xs mb-1">
+                    <div></div>
+                    <div className="font-semibold text-red-600">Goalie Left</div>
+                    <div className="font-semibold text-red-600">Goalie Right</div>
+                  </div>
+                  {[
+                    { label: 'Kicker Left',  wl: pay.KL_GL, wr: pay.KL_GR },
+                    { label: 'Kicker Right', wl: pay.KR_GL, wr: pay.KR_GR },
+                  ].map(({ label, wl, wr }) => (
+                    <div key={label} className="grid grid-cols-3 text-center text-sm border-t border-gray-100 py-2 items-center">
+                      <div className="text-xs font-semibold text-blue-600 text-left">{label}</div>
+                      <div className="bg-gray-50 rounded py-1">
+                        <span className="text-blue-600">{wl.k}</span>
+                        <span className="text-gray-300">, </span>
+                        <span className="text-red-600">{wl.g}</span>
+                      </div>
+                      <div className="py-1">
+                        <span className="text-blue-600">{wr.k}</span>
+                        <span className="text-gray-300">, </span>
+                        <span className="text-red-600">{wr.g}</span>
+                      </div>
+                    </div>
+                  ))}
+                  <p className="text-center text-xs text-gray-400 mt-2">
+                    (<span className="text-blue-600">Kicker score</span>, <span className="text-red-600">Goalie save</span>)
+                  </p>
+                </div>
+
+                {/* Kicker slider */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Kicker's Strategy</div>
+                  <div className="flex justify-between items-baseline mb-2">
+                    <span className="text-sm text-blue-600 font-medium">P(kick Left)</span>
+                    <span className="text-2xl font-bold text-blue-600">{(kickerLeft * 100).toFixed(0)}%</span>
+                  </div>
+                  <input
+                    type="range" min="0" max="100" step="1"
+                    value={Math.round(kickerLeft * 100)}
+                    onChange={e => setKickerLeft(Number(e.target.value) / 100)}
+                    className="w-full accent-blue-600"
+                  />
+                  <div className="flex justify-between text-xs text-gray-400 mt-1">
+                    <span>Always Right</span><span>Always Left</span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between">
+                    <span className="text-xs text-gray-500">Goalie's best response:</span>
+                    <BRBadge pref={goaliePref} labels={['Left', 'Right']} />
+                  </div>
+                </div>
+
+                {/* Goalie slider */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Goalie's Strategy</div>
+                  <div className="flex justify-between items-baseline mb-2">
+                    <span className="text-sm text-red-600 font-medium">P(dive Left)</span>
+                    <span className="text-2xl font-bold text-red-600">{(goalieLeft * 100).toFixed(0)}%</span>
+                  </div>
+                  <input
+                    type="range" min="0" max="100" step="1"
+                    value={Math.round(goalieLeft * 100)}
+                    onChange={e => setGoalieLeft(Number(e.target.value) / 100)}
+                    className="w-full accent-red-500"
+                  />
+                  <div className="flex justify-between text-xs text-gray-400 mt-1">
+                    <span>Always Right</span><span>Always Left</span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between">
+                    <span className="text-xs text-gray-500">Kicker's best response:</span>
+                    <BRBadge pref={kickerPref} labels={['Left', 'Right']} />
+                  </div>
+                </div>
+
+                {/* Equilibrium box */}
+                <div className="bg-amber-50 rounded-xl p-4 border border-amber-200">
+                  <div className="text-xs font-semibold text-amber-700 uppercase tracking-wide mb-2">
+                    Equilibrium — {vdata.tag}
+                  </div>
+                  <div className="space-y-2 text-sm">
+                    {[
+                      ['Kicker goes Left',  `${(qStar * 100).toFixed(0)}%`],
+                      ['Goalie dives Left', `${(pStar * 100).toFixed(0)}%`],
+                      ['Expected score',    `${(eqScore * 100).toFixed(0)}%`],
+                    ].map(([label, val]) => (
+                      <div key={label} className="flex justify-between">
+                        <span className="text-amber-800">{label}</span>
+                        <span className="font-bold text-amber-900">{val}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    onClick={() => { setKickerLeft(qStar); setGoalieLeft(pStar); }}
+                    className="mt-3 w-full text-xs bg-amber-200 hover:bg-amber-300 text-amber-900 font-semibold py-1.5 rounded-lg transition"
+                  >
+                    Snap to equilibrium
+                  </button>
+                </div>
+
+              </div>
+
+              {/* ── Right column ─────────────────────────────────────────── */}
+              <div className="lg:col-span-2 space-y-4">
+
+                {/* KPI strip */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="grid grid-cols-3 gap-2 text-center divide-x divide-gray-100">
+                    <div>
+                      <div className="text-3xl font-bold text-blue-600">
+                        {(curScore * 100).toFixed(0)}%
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">Kicker scores</div>
+                    </div>
+                    <div>
+                      <div className="text-3xl font-bold text-red-500">
+                        {((1 - curScore) * 100).toFixed(0)}%
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">Goalie saves</div>
+                    </div>
+                    <div>
+                      <div className="text-3xl font-bold text-amber-500">
+                        {(eqScore * 100).toFixed(0)}%
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">Eq. score</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Score chart */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-sm font-semibold text-gray-800 mb-3">
+                    Kicker's Expected Score vs. P(kick Left)
+                  </div>
+                  <p className="text-xs text-gray-400 mb-3">
+                    Each line shows the kicker's expected score as a function of P(kick Left), for a given goalie strategy.
+                    When the dashed line is flat, the goalie has made the kicker exactly indifferent.
+                  </p>
+                  <div style={{ height: 270 }}>
+                    <canvas ref={canvasRef} />
+                  </div>
+                </div>
+
+                {/* Goalie's Best Response */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-sm font-semibold text-gray-800 mb-3">Goalie's Best Response</div>
+                  {[
+                    { label: 'Dive Left',  rate: goalieResponse,     color: '#ef4444' },
+                    { label: 'Dive Right', rate: 1 - goalieResponse, color: '#3b82f6' },
+                  ].map(({ label, rate, color }) => (
+                    <div key={label} className="flex items-center gap-3 mb-2">
+                      <div className="text-sm text-gray-600 w-16">{label}</div>
+                      <div className="flex-1 bg-gray-100 rounded-full h-7 overflow-hidden">
+                        <div
+                          className="h-full rounded-full flex items-center pl-2 transition-all duration-200"
+                          style={{
+                            width: `${Math.max(rate * 100, rate > 0.001 ? 5 : 0)}%`,
+                            backgroundColor: color,
+                            opacity: rate < 0.001 ? 0 : 1,
+                          }}
+                        >
+                          {rate > 0.12 && (
+                            <span className="text-white text-xs font-semibold">
+                              {(rate * 100).toFixed(0)}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-sm font-semibold text-gray-700 w-10 text-right">
+                        {(rate * 100).toFixed(0)}%
+                      </div>
+                    </div>
+                  ))}
+                  <p className="text-xs text-gray-400 mt-2">
+                    {goalieResponse === 1 && '← Kicker favors Left — goalie should always dive Left.'}
+                    {goalieResponse === 0 && '→ Kicker favors Right — goalie should always dive Right.'}
+                    {goalieResponse > 0 && goalieResponse < 1 &&
+                      `Goalie mixes. Diving Left ${(pStar * 100).toFixed(0)}% makes the kicker exactly indifferent — neither direction has an edge.`}
+                  </p>
+                </div>
+
+                {/* Insight */}
+                <div className={`rounded-xl p-4 border-l-4 ${insightCls}`}>
+                  <div className="flex gap-3">
+                    <div className="text-lg font-bold w-5 shrink-0 mt-0.5">{insight.icon}</div>
+                    <p className="text-sm leading-relaxed">{insight.text}</p>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+            {/* Best Response Curves */}
+            <div className="mt-4 bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+              <div className="text-sm font-semibold text-gray-800 mb-2">Best Response Curves</div>
+              <p className="text-xs text-gray-400 mb-3">
+                Each player's best response as a function of the opponent's mix.
+                The <span className="text-blue-600 font-medium">blue staircase</span> is the Kicker's BR;
+                the <span className="text-red-500 font-medium">red staircase</span> is the Goalie's BR.
+                They intersect at the <span className="text-amber-500 font-medium">Nash Equilibrium ★</span>.
+                The <span className="text-purple-500 font-medium">◆ diamond</span> is your current position.
+              </p>
+              <div style={{ height: 300 }}>
+                <canvas ref={canvas2Ref} />
+              </div>
+            </div>
+
+            {/* Discussion prompts */}
+            <div className="mt-4 bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+              <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">
+                Explore These Questions
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  {
+                    n: '1',
+                    q: 'In Version 1, set Goalie to 50%. Move the Kicker slider. What happens to the score? Why is the line flat?',
+                  },
+                  {
+                    n: '2',
+                    q: 'Switch to Version 2. The kicker\'s right shot is weaker — do you expect the kicker to go Right more or less? Check the equilibrium.',
+                  },
+                  {
+                    n: '3',
+                    q: 'In Version 2, whose equilibrium mix changed compared to V1 — kicker or goalie? Why is your mixing probability determined by your opponent\'s payoffs, not your own?',
+                  },
+                ].map(({ n, q }) => (
+                  <div key={n} className="bg-gray-50 rounded-lg p-3">
+                    <div className="text-xs font-semibold text-gray-500 mb-1">Question {n}</div>
+                    <div className="text-xs text-gray-600 leading-relaxed">{q}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
