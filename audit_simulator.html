@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Design the Audit Policy — MGT 6425</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.23.2/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; }
+    input[type=range] { cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { cursor: grab; }
+    .hdr {
+      background: #0f1729; color: #fff;
+      padding: 0.7rem 1.5rem;
+      display: flex; justify-content: space-between; align-items: center;
+      position: sticky; top: 0; z-index: 50;
+    }
+    .hdr-title { font-size: 0.9rem; font-weight: 700; }
+    .hdr-right { display: flex; align-items: center; gap: 0.75rem; }
+    .hdr-meta  { font-size: 0.7rem; color: rgba(255,255,255,0.4); }
+    .hdr-meta a { color: inherit; text-decoration: none; }
+    .hdr-meta a:hover { color: rgba(255,255,255,0.85); text-decoration: underline; }
+    .fs-btn {
+      background: rgba(255,255,255,0.1); border: none;
+      color: rgba(255,255,255,0.55); font-size: 0.7rem;
+      padding: 0.28rem 0.6rem; border-radius: 5px;
+      cursor: pointer; font-family: inherit; letter-spacing: 0.02em;
+      transition: all 0.14s;
+    }
+    .fs-btn:hover { background: rgba(255,255,255,0.2); color: #fff; }
+  </style>
+</head>
+<body class="bg-gray-50">
+
+  <!-- Header / watermark -->
+  <div class="hdr">
+    <div class="hdr-title">
+      Design the Audit Policy
+      <span style="font-weight:400;opacity:.4;">— Mixed Strategies</span>
+    </div>
+    <div class="hdr-right">
+      <span class="hdr-meta">
+        <a href="https://www.xickang.com/" target="_blank" rel="noopener">Xi Kang, Vanderbilt University</a>
+      </span>
+      <button class="fs-btn" onclick="document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()">
+        ⛶ Fullscreen
+      </button>
+    </div>
+  </div>
+
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback } = React;
+
+    // ── Math ─────────────────────────────────────────────────────────────────
+
+    // Payoff matrix as a function of parameters.
+    // Base case from slides (in $K):
+    //   Work  / Monitor:    Employee= 50, Manager=  90
+    //   Work  / No Monitor: Employee= 50, Manager= 100
+    //   Shirk / Monitor:    Employee=  0, Manager= -10
+    //   Shirk / No Monitor: Employee=100, Manager=-100
+    //
+    // When monitorCost changes from $10K base to c:
+    //   Manager's Monitor-column payoffs shift by -(c-10)
+    //
+    // When extraPenalty (additional fine F) is added:
+    //   Employee caught shirking now gets -F instead of 0
+    function getPayoffs(monitorCost, extraPenalty) {
+      return {
+        WM: { e: 50,            m: 100 - monitorCost },  // Work / Monitor
+        WN: { e: 50,            m: 100 },                 // Work / No Monitor
+        SM: { e: -extraPenalty, m: -monitorCost },        // Shirk / Monitor
+        SN: { e: 100,           m: -100 },                // Shirk / No Monitor
+      };
+    }
+
+    // Threshold audit rate q* at which employees are indifferent.
+    // Employee works iff EV(Work) >= EV(Shirk):
+    //   50 >= q*SM.e + (1-q)*SN.e  →  q >= (50 - SN.e)/(SM.e - SN.e)
+    function getQStar(pay) {
+      const num = 50 - pay.SN.e;
+      const den = pay.SM.e - pay.SN.e;
+      if (Math.abs(den) < 1e-6) return 0.5;
+      return Math.max(0.01, Math.min(0.99, num / den));
+    }
+
+    // Employee work probability p* that makes manager indifferent.
+    // Manager indifferent iff EV(Monitor) = EV(No Monitor):
+    //   p*(WM.m - SM.m) + SM.m = p*(WN.m - SN.m) + SN.m
+    //   p = (SN.m - SM.m) / (WM.m - SM.m - WN.m + SN.m)
+    function getPStar(pay) {
+      const num = pay.SN.m - pay.SM.m;
+      const den = pay.WM.m - pay.SM.m - pay.WN.m + pay.SN.m;
+      if (Math.abs(den) < 1e-6) return 0.9;
+      return Math.max(0.01, Math.min(0.99, num / den));
+    }
+
+    // Manager's expected profit given employee work-rate and audit-rate.
+    function calcProfit(workRate, q, pay) {
+      return workRate * (q * pay.WM.m + (1 - q) * pay.WN.m)
+           + (1 - workRate) * (q * pay.SM.m + (1 - q) * pay.SN.m);
+    }
+
+    // ── App ──────────────────────────────────────────────────────────────────
+
+    function App() {
+      const [q, setQ]               = useState(0.50);   // manager's audit probability
+      const [monitorCost, setMC]    = useState(10);      // $K
+      const [extraPenalty, setEP]   = useState(0);       // $K additional fine
+
+      const canvasRef = useRef(null);
+      const chartRef  = useRef(null);
+
+      const pay    = getPayoffs(monitorCost, extraPenalty);
+      const qStar  = getQStar(pay);
+      const pStar  = getPStar(pay);
+      const EPS    = 0.01;
+
+      // Employee best response to the manager's audit rate q
+      const workRate = q > qStar + EPS ? 1
+                     : q < qStar - EPS ? 0
+                     : pStar;
+
+      const curProfit = calcProfit(workRate, q, pay);
+      const mseProfit = calcProfit(pStar, qStar, pay);
+
+      // ── Chart ─────────────────────────────────────────────────────────────
+
+      useEffect(() => {
+        if (!canvasRef.current) return;
+        if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; }
+
+        const shirkPts = [], workPts = [];
+        const N = 500;
+        for (let i = 0; i <= N; i++) {
+          const qi = i / N;
+          if (qi < qStar - EPS / 2)
+            shirkPts.push({ x: +(qi * 100).toFixed(3), y: +calcProfit(0, qi, pay).toFixed(2) });
+          else if (qi > qStar + EPS / 2)
+            workPts.push({ x: +(qi * 100).toFixed(3), y: +calcProfit(1, qi, pay).toFixed(2) });
+        }
+
+        const msePt  = [{ x: +(qStar * 100).toFixed(2), y: +mseProfit.toFixed(2) }];
+        const curPts = [
+          { x: +(q * 100).toFixed(2), y: -130 },
+          { x: +(q * 100).toFixed(2), y:  130 },
+        ];
+
+        chartRef.current = new Chart(canvasRef.current, {
+          type: 'scatter',
+          data: {
+            datasets: [
+              {
+                label: 'Employees shirk (audit too low)',
+                data: shirkPts,
+                borderColor: '#ef4444', backgroundColor: '#ef4444',
+                showLine: true, borderWidth: 2.5, pointRadius: 0, tension: 0,
+              },
+              {
+                label: `Equilibrium  q=${(qStar*100).toFixed(0)}%  profit=$${mseProfit.toFixed(0)}K`,
+                data: msePt,
+                borderColor: '#f59e0b', backgroundColor: '#f59e0b',
+                showLine: false, pointRadius: 9, pointHoverRadius: 11,
+              },
+              {
+                label: 'Employees work (audit sufficient)',
+                data: workPts,
+                borderColor: '#10b981', backgroundColor: '#10b981',
+                showLine: true, borderWidth: 2.5, pointRadius: 0, tension: 0,
+              },
+              {
+                label: 'Your audit rate',
+                data: curPts,
+                borderColor: '#6366f1', backgroundColor: '#6366f1',
+                showLine: true, borderWidth: 2, borderDash: [5, 4], pointRadius: 0,
+              },
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 0 },
+            plugins: {
+              legend: {
+                position: 'top',
+                labels: { font: { size: 11 }, padding: 10, boxWidth: 12 }
+              },
+              tooltip: {
+                filter: (i) => i.datasetIndex !== 3,
+                callbacks: {
+                  label: (c) => ` Profit: $${c.parsed.y.toFixed(0)}K`
+                }
+              }
+            },
+            scales: {
+              x: {
+                title: { display: true, text: 'Audit probability', font: { size: 12 } },
+                min: 0, max: 100,
+                ticks: { callback: (v) => v + '%' }
+              },
+              y: {
+                title: { display: true, text: "Manager's expected profit ($K)", font: { size: 12 } },
+                min: -130, max: 130,
+                ticks: { callback: (v) => '$' + v + 'K' }
+              }
+            }
+          }
+        });
+      }, [q, qStar, pStar, monitorCost, extraPenalty]);
+
+      // ── Insight text ──────────────────────────────────────────────────────
+
+      const insight = (() => {
+        if (Math.abs(q - qStar) <= EPS) return {
+          color: 'amber',
+          icon: '★',
+          text: `You've found the equilibrium audit rate (${(qStar*100).toFixed(0)}%). `
+              + `Employees mix — working ${(pStar*100).toFixed(0)}% of the time. `
+              + `Your profit: $${mseProfit.toFixed(0)}K per employee. `
+              + `This is the minimum monitoring needed: any lower and employees always shirk.`
+        };
+        if (q < qStar) return {
+          color: 'red',
+          icon: '↓',
+          text: `Audit rate too low. Rational employees always shirk — `
+              + `a ${(q*100).toFixed(0)}% chance of being caught isn't worth the effort. `
+              + `You lose $${Math.abs(curProfit).toFixed(0)}K per employee. `
+              + `Raise your audit rate above ${(qStar*100).toFixed(0)}%.`
+        };
+        return {
+          color: 'blue',
+          icon: '→',
+          text: `Employees work — but you're over-auditing. `
+              + `You spend ${(q*100).toFixed(0)}% on monitoring when ${(qStar*100).toFixed(0)}% achieves the same behavior. `
+              + `Excess monitoring costs cut your profit from $${calcProfit(1, qStar + EPS, pay).toFixed(0)}K to $${curProfit.toFixed(0)}K.`
+        };
+      })();
+
+      const insightCls = {
+        amber: 'bg-amber-50 border-amber-400 text-amber-900',
+        red:   'bg-red-50 border-red-400 text-red-900',
+        blue:  'bg-sky-50 border-sky-400 text-sky-900',
+      }[insight.color];
+
+      // ── Render ────────────────────────────────────────────────────────────
+
+      return (
+        <div className="min-h-screen bg-gray-50 p-4 md:p-6">
+          <div className="max-w-5xl mx-auto">
+
+            {/* Header */}
+            <div className="mb-5">
+              <h1 className="text-2xl font-bold text-gray-900">Design the Audit Policy</h1>
+              <p className="text-gray-500 text-sm mt-1">
+                Employees can{' '}
+                <span className="font-semibold text-blue-700">Work</span> or{' '}
+                <span className="font-semibold text-blue-700">Shirk</span>.
+                You can{' '}
+                <span className="font-semibold text-red-700">Monitor</span> or{' '}
+                <span className="font-semibold text-red-700">Not Monitor</span>.
+                Set your audit rate and see how rational employees respond.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+
+              {/* ── Left column ─────────────────────────────────────────── */}
+              <div className="space-y-4">
+
+                {/* Payoff matrix */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">
+                    Payoff Matrix ($K)
+                  </div>
+                  <table className="w-full text-sm text-center">
+                    <thead>
+                      <tr>
+                        <th className="pb-2 text-left w-14"></th>
+                        <th className="pb-2 text-xs font-semibold text-red-600">Monitor</th>
+                        <th className="pb-2 text-xs font-semibold text-red-600">No Monitor</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        { label: 'Work',  wm: pay.WM, wn: pay.WN },
+                        { label: 'Shirk', wm: pay.SM, wn: pay.SN },
+                      ].map(({ label, wm, wn }) => (
+                        <tr key={label} className="border-t border-gray-100">
+                          <td className="py-2 text-xs font-semibold text-blue-600 text-left">{label}</td>
+                          <td className="py-2 bg-gray-50 rounded">
+                            <span className="text-blue-600">{wm.e}</span>
+                            <span className="text-gray-300">, </span>
+                            <span className="text-red-600">{wm.m}</span>
+                          </td>
+                          <td className="py-2">
+                            <span className="text-blue-600">{wn.e}</span>
+                            <span className="text-gray-300">, </span>
+                            <span className="text-red-600">{wn.m}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="text-center text-xs text-gray-400 mt-2">
+                    (<span className="text-blue-600">Employee</span>, <span className="text-red-600">Manager</span>)
+                  </p>
+                </div>
+
+                {/* Audit rate slider */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Your Policy</div>
+                  <div className="flex justify-between items-baseline mb-2">
+                    <span className="text-sm text-gray-600">Monitor with probability</span>
+                    <span className="text-2xl font-bold text-indigo-600">{(q * 100).toFixed(0)}%</span>
+                  </div>
+                  <input
+                    type="range" min="0" max="100" step="1"
+                    value={Math.round(q * 100)}
+                    onChange={e => setQ(Number(e.target.value) / 100)}
+                    className="w-full accent-indigo-600"
+                  />
+                  <div className="flex justify-between text-xs text-gray-400 mt-1">
+                    <span>0%</span><span>50%</span><span>100%</span>
+                  </div>
+                </div>
+
+                {/* Parameter sliders */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Change the Rules</div>
+                  <div className="space-y-4">
+
+                    <div>
+                      <div className="flex justify-between mb-1">
+                        <span className="text-xs text-gray-600">Monitoring cost</span>
+                        <span className="text-xs font-bold text-orange-600">${monitorCost}K</span>
+                      </div>
+                      <input
+                        type="range" min="5" max="90" step="5"
+                        value={monitorCost}
+                        onChange={e => setMC(Number(e.target.value))}
+                        className="w-full accent-orange-500"
+                      />
+                      <div className="flex justify-between text-xs text-gray-400 mt-0.5">
+                        <span>$5K</span><span>$90K</span>
+                      </div>
+                      <p className="text-xs text-gray-400 mt-1">Cost per audit (e.g. auditor's time, software)</p>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between mb-1">
+                        <span className="text-xs text-gray-600">Extra penalty if caught shirking</span>
+                        <span className="text-xs font-bold text-emerald-600">${extraPenalty}K</span>
+                      </div>
+                      <input
+                        type="range" min="0" max="200" step="10"
+                        value={extraPenalty}
+                        onChange={e => setEP(Number(e.target.value))}
+                        className="w-full accent-emerald-500"
+                      />
+                      <div className="flex justify-between text-xs text-gray-400 mt-0.5">
+                        <span>$0K</span><span>$200K</span>
+                      </div>
+                      <p className="text-xs text-gray-400 mt-1">Fine on top of lost salary (e.g. legal, reputational)</p>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => { setMC(10); setEP(0); setQ(0.5); }}
+                    className="mt-3 w-full text-xs text-gray-400 hover:text-gray-600 underline transition"
+                  >
+                    Reset to defaults
+                  </button>
+                </div>
+
+                {/* Equilibrium box */}
+                <div className="bg-amber-50 rounded-xl p-4 border border-amber-200">
+                  <div className="text-xs font-semibold text-amber-700 uppercase tracking-wide mb-2">
+                    Equilibrium Values
+                  </div>
+                  <div className="space-y-2 text-sm">
+                    {[
+                      ['Optimal audit rate',        `${(qStar * 100).toFixed(0)}%`],
+                      ['Employees work',            `${(pStar * 100).toFixed(0)}%`],
+                      ['Manager profit at eq.',     `$${mseProfit.toFixed(0)}K`],
+                    ].map(([label, val]) => (
+                      <div key={label} className="flex justify-between">
+                        <span className="text-amber-800">{label}</span>
+                        <span className="font-bold text-amber-900">{val}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+              </div>
+
+              {/* ── Right column ─────────────────────────────────────────── */}
+              <div className="lg:col-span-2 space-y-4">
+
+                {/* KPI strip */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="grid grid-cols-3 gap-2 text-center divide-x divide-gray-100">
+                    <div>
+                      <div className="text-3xl font-bold text-indigo-600">{(q * 100).toFixed(0)}%</div>
+                      <div className="text-xs text-gray-500 mt-1">Your audit rate</div>
+                    </div>
+                    <div>
+                      <div
+                        className="text-3xl font-bold"
+                        style={{ color: workRate === 1 ? '#10b981' : workRate === 0 ? '#ef4444' : '#f59e0b' }}
+                      >
+                        {(workRate * 100).toFixed(0)}%
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">Employees work</div>
+                    </div>
+                    <div>
+                      <div className={`text-3xl font-bold ${curProfit >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                        {curProfit >= 0 ? '+' : ''}${curProfit.toFixed(0)}K
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">Your profit / employee</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Chart */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-sm font-semibold text-gray-800 mb-3">
+                    Manager Profit vs. Audit Rate
+                  </div>
+                  <div style={{ height: 270 }}>
+                    <canvas ref={canvasRef} />
+                  </div>
+                </div>
+
+                {/* Employee response bars */}
+                <div className="bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+                  <div className="text-sm font-semibold text-gray-800 mb-3">Employee Response</div>
+                  {[
+                    { label: 'Work',  rate: workRate,       color: '#10b981' },
+                    { label: 'Shirk', rate: 1 - workRate,   color: '#ef4444' },
+                  ].map(({ label, rate, color }) => (
+                    <div key={label} className="flex items-center gap-3 mb-2">
+                      <div className="text-sm text-gray-600 w-10">{label}</div>
+                      <div className="flex-1 bg-gray-100 rounded-full h-7 overflow-hidden">
+                        <div
+                          className="h-full rounded-full flex items-center pl-2 transition-all duration-200"
+                          style={{
+                            width: `${Math.max(rate * 100, rate > 0.001 ? 5 : 0)}%`,
+                            backgroundColor: color,
+                            opacity: rate < 0.001 ? 0 : 1,
+                          }}
+                        >
+                          {rate > 0.12 && (
+                            <span className="text-white text-xs font-semibold">
+                              {(rate * 100).toFixed(0)}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-sm font-semibold text-gray-700 w-10 text-right">
+                        {(rate * 100).toFixed(0)}%
+                      </div>
+                    </div>
+                  ))}
+                  <p className="text-xs text-gray-400 mt-2">
+                    {workRate === 1 && '✓ All employees work — auditing is a sufficient deterrent.'}
+                    {workRate === 0 && '✗ All employees shirk — the audit rate is too low to deter shirking.'}
+                    {workRate > 0 && workRate < 1 &&
+                      `Employees mix. Working ${(pStar * 100).toFixed(0)}% makes you exactly indifferent between monitoring and not — so you mix too.`}
+                  </p>
+                </div>
+
+                {/* Insight */}
+                <div className={`rounded-xl p-4 border-l-4 ${insightCls}`}>
+                  <div className="flex gap-3">
+                    <div className="text-lg font-bold w-5 shrink-0 mt-0.5">{insight.icon}</div>
+                    <p className="text-sm leading-relaxed">{insight.text}</p>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+            {/* Discussion prompts */}
+            <div className="mt-4 bg-white rounded-xl shadow-sm p-4 border border-gray-200">
+              <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">
+                Explore These Questions
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  {
+                    n: '1',
+                    q: 'Raise monitoring cost from $10K → $50K. Does the optimal audit rate change? Do employees work more or less? Why?',
+                  },
+                  {
+                    n: '2',
+                    q: 'Add a $100K extra penalty for caught shirking. What happens to the audit rate you need? Can you deter shirking with less monitoring?',
+                  },
+                  {
+                    n: '3',
+                    q: 'Why is your mixing probability set by your opponent\'s payoffs, not your own? What\'s the practical implication for managers?',
+                  },
+                ].map(({ n, q }) => (
+                  <div key={n} className="bg-gray-50 rounded-lg p-3">
+                    <div className="text-xs font-semibold text-gray-500 mb-1">Question {n}</div>
+                    <div className="text-xs text-gray-600 leading-relaxed">{q}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
