@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ice Cream Stand Location Game | MGT 6425</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background: #dbeafe;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+        }
+
+        .card {
+            background: #fff;
+            border-radius: 18px;
+            box-shadow: 0 8px 48px rgba(0,0,0,0.14);
+            width: 100%;
+            max-width: 960px;
+            overflow: hidden;
+        }
+
+        /* ── Header ──────────────────────────────────────────── */
+        .hdr {
+            background: #0f1729;
+            color: #fff;
+            padding: 0.9rem 1.75rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .hdr-title { font-size: 0.95rem; font-weight: 700; }
+        .hdr-right { display: flex; align-items: center; gap: 0.75rem; }
+        .hdr-meta  { font-size: 0.7rem; color: rgba(255,255,255,0.4); }
+        .hdr-meta a { color: inherit; text-decoration: none; }
+        .hdr-meta a:hover { color: rgba(255,255,255,0.85); text-decoration: underline; }
+        .fs-btn {
+            background: rgba(255,255,255,0.1); border: none;
+            color: rgba(255,255,255,0.55); font-size: 0.7rem;
+            padding: 0.28rem 0.6rem; border-radius: 5px;
+            cursor: pointer; font-family: inherit; letter-spacing: 0.02em;
+            transition: all 0.14s;
+        }
+        .fs-btn:hover { background: rgba(255,255,255,0.2); color: #fff; }
+
+        /* ── Beach ───────────────────────────────────────────── */
+        .beach {
+            /* Sky gradient top 40%, sand below */
+            background: linear-gradient(to bottom,
+                #93c5fd 0%, #bfdbfe 38%,
+                #fef9c3 38%, #fef3c7 100%);
+            padding: 0 1.1rem 0.8rem;
+            border-bottom: 1px solid #e5e7eb;
+        }
+
+        /* Ocean waves decoration */
+        .ocean-bar {
+            height: 22px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.75rem;
+            color: #60a5fa;
+            letter-spacing: 3px;
+            opacity: 0.8;
+            user-select: none;
+        }
+
+        /* ── Section row ──────────────────────────────────────── */
+        .sections-row {
+            display: flex;
+            gap: 4px;
+        }
+
+        .section {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            border-radius: 8px 8px 6px 6px;
+            padding: 0.45rem 0.15rem 0.35rem;
+            cursor: pointer;
+            position: relative;
+            background: rgba(255,255,255,0.55);
+            border: 2px solid rgba(255,255,255,0.7);
+            transition: background 0.25s, border-color 0.25s, transform 0.14s;
+            min-height: 90px;
+        }
+        .section:hover:not(.elim):not(.no-click) {
+            transform: translateY(-3px);
+            border-color: rgba(255,255,255,1);
+            background: rgba(255,255,255,0.8);
+        }
+
+        /* Ownership color states — strong, clearly readable */
+        .section.own-a   { background: rgba(67,97,238,0.38);  border-color: rgba(67,97,238,0.75); }
+        .section.own-b   { background: rgba(230,57,70,0.38);  border-color: rgba(230,57,70,0.75); }
+        .section.own-tie { background: rgba(120,120,120,0.22); border-color: rgba(120,120,120,0.55); }
+
+        /* Eliminated state — solid gray so the ✕ stays fully visible.
+           Do NOT use opacity on the parent: it would mute the ✕ too. */
+        .section.elim {
+            background: #a8b2c0;
+            border-color: #7f8fa0;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+        .section.elim .cust-dot { background: #7f8fa0; }
+        .section.elim .sec-num  { color: #7f8fa0; }
+        .section.elim::after {
+            content: '✕';
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2rem;
+            font-weight: 900;
+            color: #dc2626;
+            pointer-events: none;
+            line-height: 1;
+        }
+
+        /* Newly-eliminated flash animation — transitions to the gray state */
+        .section.flash-elim { animation: flash-x 0.55s ease forwards; }
+        @keyframes flash-x {
+            0%   { background: rgba(255,255,255,0.55); border-color: rgba(255,255,255,0.7); }
+            35%  { background: rgba(220,38,38,0.35);   border-color: rgba(220,38,38,0.6); }
+            100% { background: #a8b2c0;                border-color: #7f8fa0; }
+        }
+
+        /* Equilibrium pulse */
+        .section.eq-pulse { animation: eq-glow 0.8s ease; }
+        @keyframes eq-glow {
+            0%   { transform: scale(1); }
+            50%  { transform: scale(1.06); }
+            100% { transform: scale(1); }
+        }
+
+        /* Customer dots (2 rows × 5 cols = 10) */
+        .cust-grid {
+            display: grid;
+            grid-template-columns: repeat(5, 7px);
+            grid-template-rows: repeat(2, 7px);
+            gap: 2px;
+            margin-bottom: 4px;
+        }
+        .cust-dot {
+            width: 7px; height: 7px;
+            border-radius: 50%;
+            background: #d1d5db;
+            transition: background 0.25s;
+        }
+        .own-a   .cust-dot { background: #fff; box-shadow: 0 0 0 1.5px rgba(67,97,238,0.5); }
+        .own-b   .cust-dot { background: #fff; box-shadow: 0 0 0 1.5px rgba(230,57,70,0.5); }
+        .own-tie .cust-dot { background: #e5e7eb; }
+        /* In IDSDS mode, keep dots visible even when section is eliminated */
+        .section.elim .cust-dot { background: #d1d5db; opacity: 1; }
+
+        /* Vendor slot */
+        .vslot {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            width: 100%;
+        }
+        .vm {
+            width: 26px; height: 26px;
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 0.72rem; font-weight: 800;
+            color: #fff;
+            border: 2px solid #fff;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.22);
+            flex-shrink: 0;
+        }
+        .vm.a { background: #4361ee; }
+        .vm.b { background: #e63946; }
+
+        /* Section label */
+        .sec-num {
+            font-size: 0.65rem; font-weight: 700;
+            color: #9ca3af; margin-top: auto;
+            line-height: 1;
+        }
+        .own-a   .sec-num { color: rgba(67,97,238,0.7); }
+        .own-b   .sec-num { color: rgba(230,57,70,0.7); }
+
+        /* "No customers" note in IDSDS: consumers stay in regions */
+        .cust-note {
+            font-size: 0.62rem;
+            color: #9ca3af;
+            text-align: center;
+            padding: 0.3rem 1.1rem 0;
+            font-style: italic;
+        }
+
+        /* ── Stats ───────────────────────────────────────────── */
+        .stats {
+            display: grid; grid-template-columns: 1fr 1fr;
+            background: #e5e7eb; gap: 1px;
+            border-bottom: 1px solid #e5e7eb;
+            transition: opacity 0.3s;
+        }
+        .stat {
+            background: #fff; padding: 0.8rem 1.75rem;
+            display: flex; align-items: center; gap: 1rem;
+        }
+        .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+        .dot-a { background: #4361ee; }
+        .dot-b { background: #e63946; }
+        .stat-lbl { font-size: 0.67rem; color: #9ca3af; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; }
+        .stat-vals { display: flex; gap: 2rem; margin-top: 0.22rem; }
+        .sv-num  { font-size: 1.05rem; font-weight: 800; color: #111; line-height: 1; }
+        .sv-sub  { font-size: 0.62rem; color: #bbb; margin-top: 2px; }
+
+        /* ── Insight ─────────────────────────────────────────── */
+        .insight {
+            padding: 0.85rem 1.75rem;
+            border-left: 4px solid #f59e0b;
+            background: #fffbeb;
+            border-bottom: 1px solid #e5e7eb;
+            min-height: 3.5rem;
+            display: flex; align-items: center;
+            transition: background 0.35s, border-color 0.35s;
+        }
+        .insight p  { font-size: 0.82rem; color: #555; line-height: 1.6; }
+        .insight strong { color: #111; }
+        .insight em { color: #6b7280; font-style: italic; }
+
+        /* ── Controls ────────────────────────────────────────── */
+        .controls {
+            padding: 0.85rem 1.5rem;
+            display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;
+        }
+        .ctrl-lbl { font-size: 0.67rem; color: #bbb; text-transform: uppercase; letter-spacing: 0.08em; }
+
+        button {
+            font-family: inherit; cursor: pointer;
+            border: 2px solid transparent; border-radius: 8px;
+            font-size: 0.76rem; font-weight: 600;
+            padding: 0.42rem 0.9rem; transition: all 0.14s;
+        }
+        .mode-btn { background: #f1f5f9; color: #666; border-color: #f1f5f9; }
+        .mode-btn:hover { background: #e2e8f0; color: #333; }
+        .mode-btn.on  { background: #0f1729; color: #fff; border-color: #0f1729; }
+        .place-a      { background: rgba(67,97,238,0.1);  color: #4361ee; border-color: rgba(67,97,238,0.4); }
+        .place-b      { background: rgba(230,57,70,0.1);  color: #e63946; border-color: rgba(230,57,70,0.4); }
+        .place-a.on   { background: #4361ee; color: #fff; border-color: #4361ee; }
+        .place-b.on   { background: #e63946; color: #fff; border-color: #e63946; }
+        .nav-btn      { background: #f1f5f9; color: #555; }
+        .nav-btn:hover:not(:disabled) { background: #e2e8f0; }
+        .nav-btn:disabled { opacity: 0.35; cursor: default; }
+        .link-btn     { background: none; border: none; color: #bbb; font-size: 0.76rem; padding: 0.4rem 0.4rem; }
+        .link-btn:hover { color: #666; }
+
+        .step-pill {
+            background: #f1f5f9; color: #555;
+            font-size: 0.7rem; font-weight: 700;
+            padding: 0.28rem 0.75rem; border-radius: 20px;
+            white-space: nowrap;
+        }
+        .step-pill.eq { background: #eef2ff; color: #4361ee; }
+
+        .divider { width: 1px; height: 20px; background: #e5e7eb; margin: 0 0.1rem; }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div class="card" id="card">
+
+    <!-- Header -->
+    <div class="hdr">
+        <div class="hdr-title">
+            Ice Cream Stand Location Game
+            <span style="font-weight:400;opacity:.4;">— IDSDS</span>
+        </div>
+        <div class="hdr-right">
+            <span class="hdr-meta"><a href="https://www.xickang.com/" target="_blank" rel="noopener">Xi Kang, Vanderbilt University</a></span>
+            <button class="fs-btn" onclick="toggleFS()">⛶ Fullscreen</button>
+        </div>
+    </div>
+
+    <!-- Beach -->
+    <div class="beach" id="beach">
+        <div class="ocean-bar">〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰 〰</div>
+        <div class="sections-row" id="sections-row">
+            <!-- Built by JS -->
+        </div>
+        <div class="cust-note" id="cust-note" style="display:none;">
+            ⚑ Customers stay in their regions — we are eliminating <em>strategies</em>, not customers.
+        </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats" id="stats">
+        <div class="stat">
+            <div class="dot dot-a"></div>
+            <div>
+                <div class="stat-lbl">Stand A</div>
+                <div class="stat-vals">
+                    <div><div class="sv-num" id="s-a-pos">3</div><div class="sv-sub">Region</div></div>
+                    <div><div class="sv-num" id="s-a-cust">—</div><div class="sv-sub">Customers</div></div>
+                    <div><div class="sv-num" id="s-a-profit">—</div><div class="sv-sub">Profit</div></div>
+                </div>
+            </div>
+        </div>
+        <div class="stat">
+            <div class="dot dot-b"></div>
+            <div>
+                <div class="stat-lbl">Stand B</div>
+                <div class="stat-vals">
+                    <div><div class="sv-num" id="s-b-pos">8</div><div class="sv-sub">Region</div></div>
+                    <div><div class="sv-num" id="s-b-cust">—</div><div class="sv-sub">Customers</div></div>
+                    <div><div class="sv-num" id="s-b-profit">—</div><div class="sv-sub">Profit</div></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Insight -->
+    <div class="insight" id="insight-box">
+        <p id="insight-txt">Click a region to place the selected stand. Each region has <strong>10 customers</strong> — they walk to the nearest stand ($1 profit each).</p>
+    </div>
+
+    <!-- Controls -->
+    <div class="controls">
+        <span class="ctrl-lbl">Mode</span>
+        <button class="mode-btn on" id="btn-explore" onclick="setMode('explore')">Explore</button>
+        <button class="mode-btn"    id="btn-idsds"   onclick="setMode('idsds')">IDSDS Walk-through</button>
+
+        <div class="divider"></div>
+
+        <!-- Explore controls -->
+        <div id="explore-ctrl" style="display:flex;align-items:center;gap:0.5rem;">
+            <span class="ctrl-lbl">Placing</span>
+            <button class="place-a on" id="btn-pa" onclick="setPlacing('A')">Stand A</button>
+            <button class="place-b"    id="btn-pb" onclick="setPlacing('B')">Stand B</button>
+            <button class="link-btn"               onclick="doReset()">Reset</button>
+        </div>
+
+        <!-- IDSDS controls -->
+        <div id="idsds-ctrl" class="hidden" style="display:flex;align-items:center;gap:0.5rem;">
+            <button class="nav-btn" id="btn-back" onclick="step(-1)">◀ Back</button>
+            <span   class="step-pill" id="step-pill">Setup</span>
+            <button class="nav-btn" id="btn-next" onclick="step(1)">Next ▶</button>
+        </div>
+    </div>
+
+</div>
+
+<script>
+'use strict';
+
+/* ── Constants ───────────────────────────────────────────────── */
+const N_REGIONS   = 10;
+const CUST_PER    = 10;   // customers per region
+const PROFIT_PER  = 1;    // $ per customer
+
+/* ── IDSDS round definitions ─────────────────────────────────── */
+const ROUNDS = [
+    {
+        newly:  [],
+        elim:   [],
+        label:  'Setup',
+        note:   'Two ice cream stands on a beach with <strong>10 regions</strong>, <strong>10 customers each</strong>. Customers walk to the nearest stand — $1 profit per customer. Click Explore to try different positions, then step through the IDSDS logic.'
+    },
+    {
+        newly:  [1, 10],
+        elim:   [1, 10],
+        label:  'Round 1 of 4',
+        note:   '<strong>Regions 1 and 10 are strictly dominated.</strong> At region 1, you capture at most 10 customers (if the rival is far right). But moving to region 2 always captures at least as many — and often more, because you now compete for region 2\'s 10 customers from a closer position. No rational stand ever chooses the extreme ends. <em>Note: customers stay put — we eliminate strategies, not consumers.</em>'
+    },
+    {
+        newly:  [2, 9],
+        elim:   [1, 2, 9, 10],
+        label:  'Round 2 of 4',
+        note:   '<strong>Regions 2 and 9 are now dominated.</strong> Since the rival will never choose regions 1 or 10, we solve the reduced game over regions 2–9. In this reduced game, region 2 is dominated by region 3 — the same logic applies. Moving one step inward is always better. Eliminate 2 and 9.'
+    },
+    {
+        newly:  [3, 8],
+        elim:   [1, 2, 3, 8, 9, 10],
+        label:  'Round 3 of 4',
+        note:   '<strong>Regions 3 and 8 are eliminated.</strong> In the further-reduced game over regions 3–8, region 3 is dominated by region 4. Same reasoning: sliding one step toward the center always weakly improves your position, and strictly improves it in most scenarios. Cross out 3 and 8.'
+    },
+    {
+        newly:  [4, 7],
+        elim:   [1, 2, 3, 4, 7, 8, 9, 10],
+        label:  'Round 4 of 4',
+        note:   '<strong>Regions 4 and 7 are the last to go.</strong> Only regions 5 and 6 are not dominated by any remaining strategy. IDSDS is complete — each stand will locate in {5, 6}. Step through to see all four Nash Equilibria that result.'
+    },
+    {
+        newly:  [],
+        elim:   [1, 2, 3, 4, 7, 8, 9, 10],
+        label:  'NE 1 / 4',
+        isEq:   true,
+        posA:   5, posB: 6,
+        note:   '⚖️ <strong>Nash Equilibrium 1: A at 5, B at 6.</strong> A gets regions 1–5 (50 customers, $50); B gets regions 6–10 (50 customers, $50). If A moves to 4, the midpoint shifts left and A loses customers — no gain. If A moves to 6, B still holds 5 and A only captures 6–10 — still 50. No deviation helps. Step through to see the remaining three NE.'
+    },
+    {
+        newly:  [],
+        elim:   [1, 2, 3, 4, 7, 8, 9, 10],
+        label:  'NE 2 / 4',
+        isEq:   true,
+        posA:   6, posB: 5,
+        note:   '⚖️ <strong>Nash Equilibrium 2: A at 6, B at 5.</strong> A and B simply swap positions from NE 1. By symmetry the outcome is identical — 50 customers each. Neither can profitably deviate for exactly the same reasons.'
+    },
+    {
+        newly:  [],
+        elim:   [1, 2, 3, 4, 7, 8, 9, 10],
+        label:  'NE 3 / 4',
+        isEq:   true,
+        posA:   5, posB: 5,
+        note:   '⚖️ <strong>Nash Equilibrium 3: both stands at region 5.</strong> Every customer is equidistant — the tie-breaking rule gives each stand 50 customers ($50 profit). If A moves to 4, the midpoint falls at 4.5 and A captures only regions 1–4 (40 customers) — strictly worse. If A moves to 6, it captures regions 6–10 — still 50, not better. No profitable deviation exists.'
+    },
+    {
+        newly:  [],
+        elim:   [1, 2, 3, 4, 7, 8, 9, 10],
+        label:  'NE 4 / 4',
+        isEq:   true,
+        posA:   6, posB: 6,
+        note:   '⚖️ <strong>Nash Equilibrium 4: both stands at region 6.</strong> By symmetry with NE 3, the same argument applies. <strong>IDSDS gives us 4 Nash Equilibria in total: (5,5), (5,6), (6,5), and (6,6)</strong> — each a 50/50 split. IDSDS narrows the prediction to the center pair, but cannot select among them without additional information.'
+    }
+];
+
+/* ── State ───────────────────────────────────────────────────── */
+let mode     = 'explore';
+let placing  = 'A';
+let pA = 3,  pB = 8;    // positions in explore mode (1–10)
+let round    = 0;        // IDSDS round index
+
+/* ── DOM helpers ─────────────────────────────────────────────── */
+const $  = id => document.getElementById(id);
+const cx = (el, ...cls) => el.classList.add(...cls);
+
+/* ── Market calculation ──────────────────────────────────────── */
+function market(a, b) {
+    // Returns {custA, custB, owners[1..10]}
+    let custA = 0, custB = 0;
+    const owners = {};
+    for (let i = 1; i <= N_REGIONS; i++) {
+        const dA = Math.abs(i - a), dB = Math.abs(i - b);
+        if      (dA < dB) { custA += CUST_PER;         owners[i] = 'a'; }
+        else if (dA > dB) { custB += CUST_PER;         owners[i] = 'b'; }
+        else              { custA += CUST_PER / 2; custB += CUST_PER / 2; owners[i] = 'tie'; }
+    }
+    return { custA, custB, owners };
+}
+
+/* ── Build beach sections ────────────────────────────────────── */
+function buildSections() {
+    const row = $('sections-row');
+    row.innerHTML = '';
+    for (let i = 1; i <= N_REGIONS; i++) {
+        const d = document.createElement('div');
+        d.className = 'section';
+        d.id = `s${i}`;
+        d.dataset.pos = i;
+
+        // Customer dots (2 rows × 5)
+        const grid = document.createElement('div');
+        grid.className = 'cust-grid';
+        for (let k = 0; k < CUST_PER; k++) {
+            const dot = document.createElement('div');
+            dot.className = 'cust-dot';
+            grid.appendChild(dot);
+        }
+
+        const vslot = document.createElement('div');
+        vslot.className = 'vslot';
+        vslot.id = `vs${i}`;
+
+        const lbl = document.createElement('div');
+        lbl.className = 'sec-num';
+        lbl.textContent = i;
+
+        d.appendChild(grid);
+        d.appendChild(vslot);
+        d.appendChild(lbl);
+        d.addEventListener('click', () => onClick(i));
+        row.appendChild(d);
+    }
+}
+
+/* ── Main render ─────────────────────────────────────────────── */
+function render() {
+    const rd = mode === 'idsds' ? ROUNDS[round] : null;
+    const isEq  = rd && rd.isEq;
+    const elim  = rd ? rd.elim : [];
+    const showV = mode === 'explore' || isEq;
+    const dA    = isEq ? rd.posA : pA;
+    const dB    = isEq ? rd.posB : pB;
+
+    const { custA, custB, owners } = showV ? market(dA, dB) : { custA: 0, custB: 0, owners: {} };
+
+    for (let i = 1; i <= N_REGIONS; i++) {
+        const sec  = $(`s${i}`);
+        const slot = $(`vs${i}`);
+        const eliminated = elim.includes(i);
+
+        // Reset classes
+        sec.className = 'section';
+        if (eliminated)          sec.classList.add('elim');
+        if (showV && owners[i])  sec.classList.add(`own-${owners[i]}`);
+        if (mode === 'idsds')    sec.classList.add('no-click');
+
+        // Vendor markers
+        slot.innerHTML = '';
+        if (showV) {
+            if (i === dA) { const m = mk('A', 'a'); slot.appendChild(m); }
+            if (i === dB) { const m = mk('B', 'b'); slot.appendChild(m); }
+        }
+    }
+
+    // Stats
+    const statsEl = $('stats');
+    if (showV) {
+        statsEl.style.opacity = '1';
+        $('s-a-pos').textContent    = dA;
+        $('s-b-pos').textContent    = dB;
+        $('s-a-cust').textContent   = custA;
+        $('s-b-cust').textContent   = custB;
+        $('s-a-profit').textContent = `$${custA * PROFIT_PER}`;
+        $('s-b-profit').textContent = `$${custB * PROFIT_PER}`;
+    } else {
+        statsEl.style.opacity = '0.35';
+        ['s-a-cust','s-b-cust','s-a-profit','s-b-profit'].forEach(id => $(id).textContent = '—');
+        $('s-a-pos').textContent = '?';
+        $('s-b-pos').textContent = '?';
+    }
+
+    // "Consumers stay" note
+    const note = $('cust-note');
+    note.style.display = (mode === 'idsds' && round >= 1 && !isEq) ? 'block' : 'none';
+
+    // Insight
+    updateInsight(rd, isEq, custA, custB);
+
+    // IDSDS nav
+    if (mode === 'idsds') {
+        $('btn-back').disabled = round <= 0;
+        $('btn-next').disabled = round >= ROUNDS.length - 1;
+        const pill = $('step-pill');
+        pill.textContent = ROUNDS[round].label;
+        pill.className   = 'step-pill' + (isEq ? ' eq' : '');
+    }
+}
+
+/* ── Vendor marker element ───────────────────────────────────── */
+function mk(letter, cls) {
+    const el = document.createElement('div');
+    el.className = `vm ${cls}`;
+    el.textContent = letter;
+    return el;
+}
+
+/* ── Insight text ────────────────────────────────────────────── */
+function updateInsight(rd, isEq, custA, custB) {
+    const box = $('insight-box');
+    const txt = $('insight-txt');
+
+    // IDSDS mode: use round note
+    if (mode === 'idsds' && rd) {
+        if (isEq) {
+            box.style.cssText = 'border-left-color:#4361ee;background:#eef2ff';
+        } else if (round > 0) {
+            box.style.cssText = 'border-left-color:#ef4444;background:#fef2f2';
+        } else {
+            box.style.cssText = 'border-left-color:#f59e0b;background:#fffbeb';
+        }
+        txt.innerHTML = rd.note;
+        return;
+    }
+
+    // Explore mode
+    box.style.cssText = 'border-left-color:#f59e0b;background:#fffbeb';
+
+    if ((pA === 5 || pA === 6) && (pB === 5 || pB === 6)) {
+        box.style.cssText = 'border-left-color:#4361ee;background:#eef2ff';
+        const cfg = pA === pB
+            ? `both at region ${pA}`
+            : `A at region ${pA}, B at region ${pB}`;
+        txt.innerHTML = `⚖️ <strong>Nash Equilibrium</strong> (${cfg}) — 50 customers each, $50 profit. This is one of <strong>four NE</strong>: (5,5), (5,6), (6,5), (6,6). Try the others — all give the same 50/50 split.`;
+        return;
+    }
+
+    if (pA === pB) {
+        txt.innerHTML = `Both stands at region ${pA} — customers split evenly (${custA} each, $${custA} profit). No advantage for either. Try separating them.`;
+        return;
+    }
+
+    const winner = custA > custB ? 'A' : custB > custA ? 'B' : null;
+    if (!winner) {
+        txt.innerHTML = `Symmetric split — ${custA} customers each ($${custA} profit each). Is this a Nash equilibrium? Try moving one stand toward the other.`;
+    } else {
+        const loser = winner === 'A' ? 'B' : 'A';
+        const wCust = Math.max(custA, custB), lCust = Math.min(custA, custB);
+        txt.innerHTML = `Stand ${winner} earns $${wCust} (${wCust} customers), Stand ${loser} earns only $${lCust}. Can Stand ${loser} do better by moving closer to center? Try it.`;
+    }
+}
+
+/* ── Interactions ────────────────────────────────────────────── */
+function onClick(pos) {
+    if (mode !== 'explore') return;
+    if (placing === 'A') pA = pos;
+    else pB = pos;
+    render();
+}
+
+function setPlacing(v) {
+    placing = v;
+    $('btn-pa').classList.toggle('on', v === 'A');
+    $('btn-pb').classList.toggle('on', v === 'B');
+}
+
+function setMode(m) {
+    mode = m;
+    round = 0;
+    $('btn-explore').classList.toggle('on', m === 'explore');
+    $('btn-idsds').classList.toggle('on',   m === 'idsds');
+    $('explore-ctrl').classList.toggle('hidden', m !== 'explore');
+    $('idsds-ctrl').classList.toggle('hidden',   m !== 'idsds');
+
+    // In IDSDS mode sections are not clickable → cursor
+    $('beach').style.cursor = m === 'idsds' ? 'default' : 'pointer';
+    render();
+}
+
+function step(delta) {
+    const prev = round;
+    round = Math.max(0, Math.min(ROUNDS.length - 1, round + delta));
+
+    // Animate newly eliminated sections when stepping forward
+    if (delta > 0 && round > prev) {
+        ROUNDS[round].newly.forEach(pos => {
+            const sec = $(`s${pos}`);
+            sec.classList.add('flash-elim');
+            // Remove animation class after it completes so it can re-trigger
+            setTimeout(() => sec.classList.remove('flash-elim'), 700);
+        });
+        // Pulse the specific regions for this NE configuration
+        if (ROUNDS[round].isEq) {
+            setTimeout(() => {
+                const rd = ROUNDS[round];
+                [...new Set([rd.posA, rd.posB])].forEach(pos => {
+                    $(`s${pos}`).classList.add('eq-pulse');
+                    setTimeout(() => $(`s${pos}`).classList.remove('eq-pulse'), 900);
+                });
+            }, 100);
+        }
+    }
+
+    render();
+}
+
+function doReset() {
+    pA = 3; pB = 8;
+    render();
+}
+
+function toggleFS() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+}
+
+/* ── Init ────────────────────────────────────────────────────── */
+buildSections();
+setPlacing('A');
+render();
+</script>
+
+
+
+</body>
+</html>
